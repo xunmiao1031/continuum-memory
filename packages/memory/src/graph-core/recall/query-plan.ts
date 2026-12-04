@@ -202,10 +202,17 @@ export function planGraphQuery(input: GraphQueryPlanInput): GraphResult<GraphQue
 
 function targetFromQuestion(text: string, intent: GraphQuestionType | undefined): string {
   if (intent && TARGET_FORMS[intent]) return explicitTarget(text, intent) ?? ''
-  if (intent === 'cause') return text.replace(/为什么|为何|\bwhy\b/gi, ' ')
-    .replace(/^(?:是什么|什么)(?:导致|造成|引起)了?/, '')
-    .replace(/(?:是)?什么原因[?]*$/, '')
-    .replace(/的?原因(?:是什么|有哪些)?[?]*$/, '')
+  if (intent === 'cause') {
+    // Strip only the outer question form. Keep the target's wording, including its negation.
+    const prefix = /^(?:是)?什么原因(?:导致|造成|引起)了?(.+)$/.exec(text)
+    if (prefix) return prefix[1]!
+    const suffix = /^(.+?)(?:是)?(?:因为|由)(?:什么原因|什么)(?:导致|造成|引起)的$/.exec(text)
+    if (suffix) return suffix[1]!
+    return text.replace(/为什么|为何|\bwhy\b/gi, ' ')
+      .replace(/^(?:是什么|什么)(?:导致|造成|引起)了?/, '')
+      .replace(/(?:是)?什么原因[?]*$/, '')
+      .replace(/的?原因(?:是什么|有哪些)?[?]*$/, '')
+  }
   if (intent === 'effect') return text
     .replace(/(?:导致|造成|引起|带来|产生)了?(?:什么|哪些)(?:影响|后果|变化)?[?]*$/, '')
     .replace(/(?:有什么|有哪些|有何)(?:影响|后果)[?]*$/, '')

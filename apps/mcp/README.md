@@ -5,3 +5,18 @@
 启动前必须设置 `CONTINUUM_MEMORY_MCP_DATA_PATH`，并用 Node.js 和 `tsx` 运行 `server.ts`。本验证入口把数据存为本地 JSON 明文，因此只用于虚构测试数据；`forget` 是逻辑删除，记录仍保留在文件中。它不会自动读取或保存 Codex 对话。
 
 在 Codex 中把它注册为 STDIO MCP 服务后，新会话可调用上述四个工具。注册命令应指向本机实际的 Node.js、`tsx/dist/cli.mjs` 和 `server.ts` 绝对路径，并通过 `--env CONTINUUM_MEMORY_MCP_DATA_PATH=...` 指定独立测试数据文件。
+
+## 图召回演示
+
+额外设置 `CONTINUUM_MEMORY_MCP_GRAPH_DEMO=1` 后，`tools/list` 会列出只读 `recall_graph`。
+该工具调用现有 V4/L2 检索，读取独立的虚构内存图，并返回路径、关系引用、原文片段与检索覆盖状态。
+默认工具列表仍提供原有 V3 操作。`remember` 和 `forget` 操作的是 V3 测试文件，图演示数据每次启动重新构建。
+
+| 调用参数 | 可检查的返回结果 |
+| --- | --- |
+| `{"query":"为什么公交停运？","maxHops":2}` | 返回道路积水、设备故障两个直接原因及暴雨的上游路径，可逐条核对关系引用与原文。 |
+| `{"query":"为什么公交停运？","maxHops":1}` | 返回直接原因，同时暴露深度边界。 |
+| `{"query":"为什么行程取消？","maxHops":2}` | 返回已知事件及 `target-only`，已记录的先后关系不会当作原因。 |
+| `{"query":"为什么公交停运，以及暴雨导致了什么？"}` | 返回 `needs-clarification`。 |
+
+对照报告的生成方法见 [图召回跳数对照](../../packages/memory/src/graph-core/eval/README.md#图召回跳数对照)。

@@ -22,6 +22,9 @@ describe('unified graph question planning', () => {
   it.each([
     ['张三为什么没有上班？', 'cause', '张三 没有上班', 'in', ['causal', 'contributes-to'], 'cause'],
     ['什么导致了发烧？', 'cause', '发烧', 'in', ['causal', 'contributes-to'], 'cause'],
+    ['是什么原因导致了公交停运？', 'cause', '公交停运', 'in', ['causal', 'contributes-to'], 'cause'],
+    ['公交停运是因为什么导致的？', 'cause', '公交停运', 'in', ['causal', 'contributes-to'], 'cause'],
+    ['文件未上传是因为什么造成的？', 'cause', '文件未上传', 'in', ['causal', 'contributes-to'], 'cause'],
     ['缺勤的原因是什么？', 'cause', '缺勤', 'in', ['causal', 'contributes-to'], 'cause'],
     ['张三发烧造成了什么影响？', 'effect', '张三发烧', 'out', ['causal', 'contributes-to'], 'effect'],
     ['发烧有什么后果？', 'effect', '发烧', 'out', ['causal', 'contributes-to'], 'effect'],
