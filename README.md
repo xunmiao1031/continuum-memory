@@ -1,8 +1,41 @@
 # Continuum Memory
 
-Continuum Memory 是一个面向 AI Agent 的本地长期记忆项目。它希望把记忆从单次对话和单个模型中分离出来，形成可独立运行、可审计、可跨会话共享的记忆模块，并通过 HTTP、SDK 或 MCP 等适配层接入 Codex 一类 Agent。
+面向对话 Agent 的本地长期记忆系统。系统把会话中的事实、版本和原文出处保存在本地，回答问题时只提供当前会话有权读取的证据。项目包含桌面应用、CLI、HTTP 服务及可复用的 TypeScript 包。
 
-仓库当前同时包含 Windows 桌面应用、CLI、HTTP 服务和可复用的 TypeScript 包。现有代码已经实现事实提取、混合检索、时间与冲突状态、证据追踪、加密持久化、V4 影子写入和正式读取回退；知识图谱和大规模增量仓储属于下一步架构方向。
+## 图记忆召回
+
+**“为什么公交停运？”** 在演示图里，一跳可以找到道路积水和设备故障，二跳可以沿道路积水追溯到暴雨。行程取消发生在停运之后，但图中只有先后关系，查询原因时不会把它当作因果证据。
+
+[案例、源码与复现实验](docs/graph-recall.md) · [MCP 工具说明](apps/mcp/README.md) · [上游项目](https://github.com/obliviar/continuum-memory)
+
+### 本分支的个人贡献
+
+我在团队已有的事实存储和审核流程上负责图记忆召回策略。桌面客户端、数据写入与存储由团队协作开发。
+
+- **人物事实检索**　用人物身份和属性筛掉不相关候选，检查候选覆盖率和最终证据的差异。[筛选代码](packages/memory/src/graph-core/recall/direct-person-target.ts) · [回归测试](packages/memory/src/graph-core/eval/direct-person-target.test.ts)
+- **多跳关系检索**　区分原因、后果和先后关系，按方向遍历已审核的边，在给定预算内保留逐跳证据。[查询规划](packages/memory/src/graph-core/recall/query-plan.ts) · [图遍历](packages/memory/src/graph-core/recall/graph-recall-service.ts)
+- **Agent 工具与评测**　将只读图召回接入 MCP 演示服务，对比不同跳数下的路径覆盖，检查证据不足和问题歧义。[工具实现](apps/mcp/graph-demo.ts) · [评测脚本](packages/memory/src/graph-core/eval/run-reviewed-hop-comparison.mjs)
+
+### 实验结果
+
+| 问题 | 做法 | 合成数据上的观察 |
+| --- | --- | --- |
+| 如何减少无关事实进入重排？ | 在候选生成前约束人物身份、查询属性 | 21 道有标注证据的题中，重排候选对从 147 降至 122（减少 17.0%），全部标注证据仍在候选池中 |
+| 如何找全上游证据？ | 固定词法入口，比较一跳和二跳 | 36 道关系题的完整路径命中从 12/36 提至 36/36，另 12 道边界题均通过 |
+
+两组实验只评估检索。候选数量不能直接换算成延迟，路径命中也不能当作最终问答准确率。MCP 的 `recall_graph` 只读虚构图，默认关闭。
+
+### 快速验证多跳召回
+
+使用 Node.js 24 和 pnpm 9，在 `feat/graph-core` 分支的仓库根目录执行。安装依赖后，演示与跳数评测都可以离线运行，无需模型权重或 API Key。
+
+```sh
+pnpm install --frozen-lockfile
+node scripts/graph-recall-demo.mjs
+node packages/memory/src/graph-core/eval/run-reviewed-hop-comparison.mjs --output reviewed-hop-report.json
+```
+
+第一条 Node 命令通过 STDIO 启动 MCP 服务，调用 `recall_graph` 验证四种查询。第二条运行 0、1、2 跳对照，输出文件需使用新路径。终端摘要中的 `fullChains` 是完整命中题数。报告中搜索 `transit/cause` 可核对公交停运的三组路径。
 
 ## 项目目标
 
@@ -55,7 +88,23 @@ V4 已定义并使用以下主要对象：
 
 当前桌面端仍以 V3 承担正式写入，并在提交成功后旁路同步 V4。默认读取模式为 `auto`：V4 Worker 就绪且证据充分时使用 V4，异常、超时、空结果或证据不足时按请求回退 V3。
 
-## 当前架构
+## 图召回架构
+
+```mermaid
+flowchart LR
+  Q[用户问题] --> S[权限、时间与版本检查]
+  S --> T{意图}
+  T -->|人物事实| A[身份与属性筛选]
+  A --> B[召回与重排]
+  T -->|查询关系| C[起点与方向]
+  C --> D[有界广度优先遍历]
+  B --> E[核对来源并返回证据]
+  D --> E
+```
+
+桌面图召回为实验选项，需设置 `CONTINUUM_GRAPH_MEMORY=1` 并关闭原文召回模式。人物约束另需 `CONTINUUM_GRAPH_L1_TARGET=on`。桌面的[证据判断与澄清流程](docs/graph-answerability.md)独立于只读工具演示。
+
+## 默认读写架构
 
 ```mermaid
 flowchart LR
@@ -105,10 +154,10 @@ continuum-memory/
 
 ## 快速开始
 
-要求：Node.js 20 或更高版本、pnpm 9。桌面端主要面向 Windows。
+常规应用使用 Node.js 20 或更高版本、pnpm 9。运行上面的图召回演示与评测请使用 Node.js 24。桌面端主要面向 Windows。
 
 ```powershell
-git clone https://github.com/obliviar/continuum-memory.git
+git clone --branch feat/graph-core https://github.com/xunmiao1031/continuum-memory.git
 cd continuum-memory
 corepack enable
 pnpm install
@@ -243,7 +292,7 @@ CLI 和 HTTP 服务当前默认使用 JSON 记忆文件，并不具备桌面端�
 
 记忆具有 `normal`、`private`、`secret` 敏感级别，以及 `allow-remote`、`local-only`、`ask` 分享策略。被召回不代表一定会发送给远程模型；正式注入前还会执行作用域、状态、时间和分享策略检查。
 
-## 目标实现方向
+## 后续规划与目标架构
 
 现有 V4 使用单一 `MemoryV4Snapshot`：事务会克隆完整快照，提交时对完整对象执行校验和 `JSON.stringify()`，Journal 帧也包含完整 payload。该方案便于验证一致性，但随着记忆增长会产生明显的内存、序列化和写放大，因此不会作为最终的大规模存储结构。
 
@@ -306,7 +355,7 @@ pnpm -F @continuum-memory/electron test
 
 - 正式写入仍以 V3 为主，V4 通过双写逐步承接读取和证据模型；
 - V4 权威仓储目前仍是完整快照持久化，尚未迁移到记录级事务数据库；
-- 时态知识图谱、图遍历召回和 MCP 适配器尚未成为正式运行路径；
+- 桌面图召回需显式开启。MCP 的图查询工具使用独立演示数据。正式对话默认仍走常规读取路径。
 - CLI 和 HTTP 服务的能力、加密与管理界面少于桌面端；
 - 智能提取质量依赖所配置模型，本地规则只能覆盖有限表达；
 - 可选 BGE、OCR 和语音资源首次使用时可能需要联网下载。

@@ -8,6 +8,8 @@
 
 ## 图召回演示
 
+在仓库根目录安装依赖后，使用 Node.js 24 运行 `node scripts/graph-recall-demo.mjs`。这个[示例客户端](../../scripts/graph-recall-demo.mjs)为子进程设置独立的临时数据路径和演示开关，调用真实 STDIO 服务，检查下面四组查询的状态与引用。无需配置模型或连接自己的记忆库。
+
 额外设置 `CONTINUUM_MEMORY_MCP_GRAPH_DEMO=1` 后，`tools/list` 会列出只读 `recall_graph`。
 该工具调用现有 V4/L2 检索，读取独立的虚构内存图，并返回路径、关系引用、原文片段与检索覆盖状态。
 默认工具列表仍提供原有 V3 操作。`remember` 和 `forget` 操作的是 V3 测试文件，图演示数据每次启动重新构建。

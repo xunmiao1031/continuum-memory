@@ -9,8 +9,10 @@
 
 ## 对照实验
 
+[逐题评分对数](graph-recall-pairs.md)由 `node scripts/graph-recall-stats.mjs l1-target-ablation.json` 从下方命令生成的报告统计。实验设置和失败案例见[图记忆召回](graph-recall.md)。
+
 ```powershell
-node packages/memory/src/graph-core/eval/run-cross-topic-model.mjs --model-dir '<本地 BGE 模型目录>' --reranker-dir '<本地交叉编码器目录>' --target-ablation --report '<报告.json>'
+node packages/memory/src/graph-core/eval/run-cross-topic-model.mjs --model-dir '<本地 BGE 模型目录>' --reranker-dir '<本地交叉编码器目录>' --target-ablation --report l1-target-ablation.json
 ```
 
 H 沿用原局部宽候选及交叉编码器。J 加身份检查，K 加身份和属性检查。三组共用现有 31 道合成题、候选预算、模型和筛选门槛。报告区分候选覆盖、最终证据完全匹配、额外证据及评分失败，`target-constraint` 阶段可定位被筛掉的证据。这是开发集诊断，评测口径为检索证据集合。
