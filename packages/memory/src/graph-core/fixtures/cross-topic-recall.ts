@@ -5,6 +5,7 @@ import { createV4GraphTestRepository, V4_TEST_SCOPE as scope } from './v4-direct
 import { collectV4RecallInputs } from '../adapters/v4-recall-input'
 import { graphHash, sourceHash, projectV4ScalarInputs } from '../adapters/v4-semantic-adapter'
 import { V4_GRAPH_BUDGET, type V4GraphMemoryOptions } from '../adapters/v4-graph-memory'
+import { graphOwnerEntityId } from '../domain/owner-entity-id'
 
 // Explicit synthetic graph labels, not UIE output, not a human-reviewed benchmark.
 const rows = [
@@ -64,9 +65,10 @@ export const CROSS_TOPIC_CASES: readonly CrossTopicCase[] = [
 
 export function createCrossTopicFixture(c: CrossTopicCase) {
   const template = createV4GraphTestRepository().snapshot(), repository = createMemoryV4Repository({ now: () => 200 })
+  const ownerEntityId = graphOwnerEntityId(scope)
   repository.transaction(s => {
     for (const row of rows) {
-      const person = 'subject' in row ? row.subject : scope.ownerId
+      const person = 'subject' in row ? row.subject : ownerEntityId
       const fields = { subjectId: person, predicate: row.predicate, object: row.value, objectType: 'string' as const,
         normalizedValue: row.value, canonicalText: row.text, polarity: 'negative' in row ? 'negative' as const : 'positive' as const,
         modality: 'asserted' as const, status: 'active' as const, validFrom: 'from' in row ? row.from : 100,
@@ -97,7 +99,8 @@ export function createCrossTopicFixture(c: CrossTopicCase) {
   const gathered = collectV4RecallInputs(repository, { scope, expectedRevision: source.revision, now: 200, canRead: () => true })
   const base = projectV4ScalarInputs(gathered.inputs, scope, source.revision).semanticBundle
   const entities: GraphEntityRecord[] = [['owner', '用户', ['我', '本人']], ['lin', '小林', ['林同学']]].map(([id, name, aliases]) => ({
-    ref: { kind: 'entity', id: id as string, version: 1 }, scope, entityType: 'person', canonicalName: name as string, aliases: aliases as string[],
+    ref: { kind: 'entity', id: id === 'owner' ? ownerEntityId : id as string, version: 1 }, scope,
+    entityType: 'person', canonicalName: name as string, aliases: aliases as string[],
     transactionTime: { recordedAt: 100, closedAt: null }, review: { status: 'accepted', reviewedAt: 100, reviewer: 'synthetic-fixture' },
     sensitivity: 'normal', sharePolicy: 'allow-remote', provenance: { producer: 'user', normalizerVersion: 'synthetic-v1',
       sources: [{ episodeId: `identity-${id}`, contentHash: sourceHash(name as string), locator: { kind: 'whole-content' } }] },

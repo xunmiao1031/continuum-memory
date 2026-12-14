@@ -23,6 +23,7 @@ import { selectWithSupplementaryRecall } from '../recall/supplementary-recall'
 import { createEvidenceSelectionText, evidenceSelectionGroup } from '../recall/evidence-selection-text'
 import { emitRecallDiagnostic, type RecallDiagnostics } from '../recall/recall-diagnostics'
 import { parseTurnFactFence, isTurnFactVisible } from '../recall/turn-fact-fence'
+import { planDirectPersonTarget, type DirectPersonTargetMode } from '../recall/direct-person-target'
 
 export interface V4GraphPersistence { storagePath?: string; load: () => string | undefined; save: (payload: string) => void }
 export const V4_GRAPH_BUDGET: GraphRecallBudget = { maxSeeds: 8, maxNodes: 64, maxEdges: 0, maxHops: 0,
@@ -56,6 +57,8 @@ export interface V4GraphMemoryOptions {
   diagnostics?: RecallDiagnostics
   /** Enabled by default; false preserves the lexical/vector-only evaluation control. */
   structuredRecall?: boolean
+  /** Optional exact subject and registered attribute filtering for supported L1 questions. */
+  directPersonTarget?: DirectPersonTargetMode
   /** Trusted owner-wide session inclusion; requests cannot grant it. */
   includeOwnedSessions?: boolean
   /** Current ready native L1, filtered by retrieval permission, rechecked on every read. */
@@ -124,7 +127,7 @@ export function createV4GraphMemory(options: V4GraphMemoryOptions): AgentGraphMe
         const claimByFact = new Map(projection.semanticBundle.claims.map(claim => [claim.fact.id, claim]))
         const includeUnknown = timePlan.value.source === 'caller' && request.temporal.valid.kind === 'at'
           && request.temporal.valid.at === request.temporal.knownAt
-        const inputs = gathered.inputs.filter(({ fact, version, sources }) => {
+        const eligible = gathered.inputs.filter(({ fact, version, sources }) => {
           if (!isTurnFactVisible(fence.value, { id: fact.id, version: version.version })
             || !allowed(fact, request) || sources.some(s => !allowed(s.episode, request))) return false
           const claim = claimByFact.get(fact.id)!
@@ -134,10 +137,28 @@ export function createV4GraphMemory(options: V4GraphMemoryOptions): AgentGraphMe
         const diagnostic = (stage: Parameters<RecallDiagnostics>[0]['stage'], factIds: string[], details: string[] = []) =>
           emitRecallDiagnostic(options.diagnostics, { recallId: request.recallId, route: 'L1', stage,
             elapsedMs: performance.now() - start, factIds, details })
-        diagnostic('eligibility', inputs.map(i => i.fact.id))
+        diagnostic('eligibility', eligible.map(i => i.fact.id))
         const manifestId = projection.manifest.manifestId
         if (request.expectedManifestId && request.expectedManifestId !== manifestId)
           return fail('version-mismatch', 'Requested L1 manifest is no longer current')
+        const readIdentitySources = createV4RelationSourceReader(options)
+        const personTarget = planDirectPersonTarget({ mode: options.directPersonTarget, query: timePlan.value.lexicalQuery,
+          scope: request.scope, ownedSessions: options.includeOwnedSessions === true, knownAt: timePlan.value.temporal.knownAt,
+          sharePolicies: request.sharePolicies, sensitivities: request.sensitivities, entities: projection.semanticBundle.entities,
+          predicates: projection.semanticBundle.predicates,
+          canReadEntity: entity => readIdentitySources.read(entity.provenance.sources, {
+            accessContextId: 'direct-person-target', authorizationVersion: 'current', scope: request.scope,
+            sharePolicies: request.sharePolicies, sensitivities: request.sensitivities }).ok })
+        const subjectInputs = personTarget ? eligible.filter(({ fact }) => personTarget.matchIdentity(claimByFact.get(fact.id)!, fact)) : eligible
+        const inputs = personTarget ? subjectInputs.filter(({ fact }) => personTarget.matchAttribute(claimByFact.get(fact.id)!, fact)) : subjectInputs
+        const targetScope = personTarget ? [`l1-target-mode:${options.directPersonTarget}`, `l1-target-slot:${personTarget.slot}`,
+          personTarget.self ? 'l1-target:scoped-self' : 'l1-target:exact-name-or-alias',
+          `l1-target-identity-filtered:${eligible.length - subjectInputs.length}`,
+          `l1-target-attribute-filtered:${subjectInputs.length - inputs.length}`,
+          ...(personTarget.ambiguous ? ['seed-entity-target:ambiguous-identity']
+            : !subjectInputs.length ? ['l1-target:no-eligible-subject-facts']
+              : !inputs.length ? ['l1-target:no-eligible-attribute-facts'] : [])] : []
+        if (personTarget) diagnostic('target-constraint', inputs.map(item => item.fact.id), targetScope)
         const index = createDirectLexicalIndex(timePlan.value.lexicalQuery)
         for (const { fact } of vectorMode ? [] : inputs) index.upsert({ id: fact.id, scope: request.scope, state: 'active',
           content: `${fact.canonicalText} ${fact.predicate} ${entityCandidateText(claimByFact.get(fact.id)!, projection, request.sharePolicies, request.sensitivities)}` })
@@ -156,6 +177,7 @@ export function createV4GraphMemory(options: V4GraphMemoryOptions): AgentGraphMe
           claimCandidateMode: options.entityClaimCandidates ?? 'wide',
           textMode: options.entityRetrievalTextMode,
           entitySelection: options.entityCandidateSelection,
+          subjectAlreadyResolved: personTarget !== undefined,
           entityLimit,
           onLocalCandidates: ids => diagnostic('entity-entry', [...ids]),
           remainingMs: request.budget.maxElapsedMs - (performance.now() - start),
@@ -185,7 +207,7 @@ export function createV4GraphMemory(options: V4GraphMemoryOptions): AgentGraphMe
             accessContextId: 'evidence-selection', authorizationVersion: 'current', scope: request.scope,
             sharePolicies: request.sharePolicies, sensitivities: request.sensitivities }).ok })
         const selection = await selectWithSupplementaryRecall({ query: timePlan.value.lexicalQuery, hits,
-          enabled: options.supplementaryRecall, protectedQueryTerms, searchScope: semantic.scope,
+          enabled: inputs.length > 0 && options.supplementaryRecall, protectedQueryTerms, searchScope: semantic.scope,
           searchAgain: async (_limit, signal) => {
             const extra = await searchSemantic(Math.min(32, request.budget.maxNodes, baseEntityLimit * 2))
             signal.throwIfAborted()
@@ -210,7 +232,8 @@ export function createV4GraphMemory(options: V4GraphMemoryOptions): AgentGraphMe
         let tokens = 0
         let stopReason: GraphRecallResult['trace']['stopReason'] = selection.selected.length ? 'exhausted-within-scope' : 'no-eligible-seeds'
         if (selection.truncated) stopReason = request.budget.maxNodes <= request.budget.maxSeeds ? 'node-budget' : 'coverage-satisfied'
-        let incomplete = selection.truncated || selection.assessmentIncomplete || semantic.incomplete || gathered.rejected.some(item => item.reason !== 'access-denied')
+        let incomplete = (personTarget !== undefined && inputs.length === 0) || selection.truncated || selection.assessmentIncomplete
+          || semantic.incomplete || gathered.rejected.some(item => item.reason !== 'access-denied')
           || inputs.some(i => { const c = claimByFact.get(i.fact.id)!; return c.validTime.kind === 'unknown'
             || c.polarity === 'unknown' || c.modality !== 'asserted' || c.condition.kind !== 'none'
             || projection.semanticBundle.contexts.find(x => graphHash(x.ref) === graphHash(c.context))?.scenario !== 'actual' })
@@ -242,7 +265,7 @@ export function createV4GraphMemory(options: V4GraphMemoryOptions): AgentGraphMe
         const finalInputs = collectCurrentL1(options, request.scope, now())
         const fresh = new Map(finalInputs.inputs.map(input => [input.fact.id, graphHash(input)]))
         if (!options.authorizeScope(request.scope) || graphHash(finalInputs.projection) !== graphHash(projection)
-          || inputs.some(input => fresh.get(input.fact.id) !== graphHash(input)))
+          || inputs.some(input => fresh.get(input.fact.id) !== graphHash(input)) || personTarget?.isCurrent() === false)
           return fail('stale-projection', 'Source or authorization changed during recall')
         const published = l1.publishCurrent({ operationId: request.recallId, scope: request.scope,
           expectedManifestId: l1.snapshot()?.manifest.manifestId ?? null })
@@ -271,6 +294,7 @@ export function createV4GraphMemory(options: V4GraphMemoryOptions): AgentGraphMe
           if (opened.ok) await opened.value.close()
           grants.delete(access.accessContextId)
         }
+        if (personTarget?.isCurrent() === false) return fail('stale-projection', 'Identity evidence changed before delivery')
         if (performance.now() - start >= request.budget.maxElapsedMs) return fail('budget-exhausted', 'Fixed L1 read exceeded time budget')
         const refs = claims.map(claim => claim.ref)
         const result: GraphRecallResult = { protocolVersion: MEMORY_GRAPH_PROTOCOL_VERSION, recallId: request.recallId,
@@ -283,7 +307,7 @@ export function createV4GraphMemory(options: V4GraphMemoryOptions): AgentGraphMe
             searchScope: ['current-verified-scalar-L1', `retrieval-mode:${retrievalMode}`,
               ...(fence.value !== undefined ? ['turn-fact-fence:exact-current-versions'] : []),
               ...(vectorMode ? ['seed-selection:vector', 'no-lexical-fallback'] : ['BM25', DIRECT_LEXICAL_POLICY, DIRECT_HYBRID_POLICY]),
-              ...semantic.scope, ...structured.scope, ...selection.scope, 'accepted-entity-L1', 'entity-name-alias-candidates',
+              ...targetScope, ...semantic.scope, ...structured.scope, ...selection.scope, 'accepted-entity-L1', 'entity-name-alias-candidates',
               options.includeOwnedSessions && request.scope.sessionId === undefined ? 'trusted-owner-wide-sessions' : 'exact-owner-agent-session',
               'no-L2', 'no-conflict-audit',
               ...(gathered.rejected.length ? ['some-V4-records-excluded'] : [])], stopReason,

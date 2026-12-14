@@ -26,6 +26,8 @@ export async function searchEntityVectorSeeds(input: {
   entityLimit: number
   textMode?: EntityRetrievalTextMode
   entitySelection?: EntityCandidateSelectionOptions
+  /** The host already resolved a single-person question and filtered exact subjects. */
+  subjectAlreadyResolved?: boolean
   /** Wide candidates must be assessed separately before becoming evidence or traversal seeds. */
   claimCandidateMode?: 'wide' | 'threshold'
   remainingMs: number
@@ -64,7 +66,9 @@ export async function searchEntityVectorSeeds(input: {
   const targetQuery = input.entitySemantic?.queryExpansion
     ? recallQueryVariants(input.query, [...catalog.flatMap(e => e.names), ...(input.entitySemantic.protectedQueryTerms ?? [])]).at(-1)!
     : input.query
-  const entityTarget = planL2EntityTarget(targetQuery, catalog)
+  const entityTarget = input.subjectAlreadyResolved
+    ? { matches: () => true, scope: ['entity-target:host-resolved-subject'] }
+    : planL2EntityTarget(targetQuery, catalog)
   const bindings = new Map(catalog.map(item => [item.key, item]))
   const targetEntries = entries.filter(entry => entityTarget.matches(Object.values(entry.claim.atom.args).flatMap(term => {
     const binding = term.kind === 'entity' ? bindings.get(graphHash(term.ref)) : undefined

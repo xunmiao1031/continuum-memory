@@ -7,11 +7,13 @@ import { prepareV4EntityVectors } from '../adapters/v4-entity-vector-preparation
 import type { RecallStageDiagnostic } from '../recall/recall-diagnostics'
 import { measureRetrievalIndexScaling } from './retrieval-index-scaling'
 import { createCrossEncoderSelection, type LocalCrossEncoder } from '../recall/cross-encoder-selection'
+import type { DirectPersonTargetMode } from '../recall/direct-person-target'
 
 interface ComparisonRoute {
   id: string; retrievalMode: 'lexical' | 'vector' | 'hybrid' | 'entity-vector'; structuredRecall: boolean
   entityClaimCandidates?: 'threshold' | 'wide'; pairMode?: 'rank' | 'select'
   entityRetrievalTextMode?: 'name-only' | 'claim-fragments'
+  directPersonTarget?: DirectPersonTargetMode
 }
 
 interface CaseResult {
@@ -36,7 +38,7 @@ export const COMPARISON_ROUTES = [
 
 /** First observed loss of gold evidence, not a guessed explanation from the final answer. */
 export function evidenceGap(id: string, events: readonly RecallStageDiagnostic[]) {
-  for (const stage of ['eligibility', 'entity-entry', 'retrieval', 'candidate-pool', 'selection', 'delivery'] as const) {
+  for (const stage of ['eligibility', 'target-constraint', 'entity-entry', 'retrieval', 'candidate-pool', 'selection', 'delivery'] as const) {
     const event = events.find(e => e.stage === stage)
     if (event && !event.factIds.includes(id)) return stage
   }
@@ -44,11 +46,19 @@ export function evidenceGap(id: string, events: readonly RecallStageDiagnostic[]
 }
 
 /** Fixed A-F controls, I uses source-checked entity fragments; optional G/H add pair inference. */
-export async function compareCrossTopicModel(embedder: Embedder, pairModel?: { model: LocalCrossEncoder; drain: () => Promise<void>; minLogit: number }) {
-  const allRoutes: readonly ComparisonRoute[] = [...COMPARISON_ROUTES, ...(pairModel ? [
+export async function compareCrossTopicModel(embedder: Embedder, pairModel?: { model: LocalCrossEncoder; drain: () => Promise<void>; minLogit: number },
+  targetAblationOnly = false) {
+  const configured: readonly ComparisonRoute[] = [...COMPARISON_ROUTES, ...(pairModel ? [
     { id: 'G-pair-rank-gated', retrievalMode: 'entity-vector' as const, structuredRecall: false, entityClaimCandidates: 'wide' as const, pairMode: 'rank' as const },
     { id: 'H-pair-rank-select', retrievalMode: 'entity-vector' as const, structuredRecall: false, entityClaimCandidates: 'wide' as const, pairMode: 'select' as const },
+    { id: 'J-pair-identity', retrievalMode: 'entity-vector' as const, structuredRecall: false, entityClaimCandidates: 'wide' as const,
+      pairMode: 'select' as const, directPersonTarget: 'identity' as const },
+    { id: 'K-pair-identity-attribute', retrievalMode: 'entity-vector' as const, structuredRecall: false, entityClaimCandidates: 'wide' as const,
+      pairMode: 'select' as const, directPersonTarget: 'identity-and-attribute' as const },
   ] : [])]
+  const allRoutes = targetAblationOnly ? configured.filter(route => route.pairMode === 'select') : configured
+  if (!allRoutes.length) throw new Error('The target ablation requires a local cross-encoder')
+  const usesFragments = allRoutes.some(route => route.entityRetrievalTextMode === 'claim-fragments')
   const vectors = new Map<string, number[]>(), pending = new Set<Promise<unknown>>()
   const embed = async (text: string) => {
     let vector = vectors.get(text)
@@ -68,7 +78,7 @@ export async function compareCrossTopicModel(embedder: Embedder, pairModel?: { m
       model: embedder.model, vector: await embed(fact.canonicalText) }])
     await prepareEntityVectors({ bundle: f.bundle, index: entities, model: embedder.model, embed, isCurrent: () => true })
     const fragments = createMemoryEmbeddingIndex()
-    await prepareV4EntityVectors({ memory: f.options, scope: f.bundle.scope, sharePolicies: ['allow-remote'], sensitivities: ['normal'],
+    if (usesFragments) await prepareV4EntityVectors({ memory: f.options, scope: f.bundle.scope, sharePolicies: ['allow-remote'], sensitivities: ['normal'],
       index: fragments, model: embedder.model, embed, isCurrent: () => true })
     prepared.push({ c, facts, entities, fragments })
   }
@@ -130,7 +140,8 @@ export async function compareCrossTopicModel(embedder: Embedder, pairModel?: { m
   } finally { await Promise.allSettled([...pending]); await pairModel?.drain() }
   const scalingQuery = '我喜欢喝什么', scalingVector = await embedder.embed(scalingQuery)
   const indexScaling = measureRetrievalIndexScaling([...vectors].map(([text, vector]) => ({ text, vector })), scalingQuery, scalingVector)
-  return { schema: 'cross-topic-recall/v4', model: embedder.model, dimensions: embedder.dimensions, preparationMs, indexScaling,
+  return { schema: 'cross-topic-recall/v5', model: embedder.model, dimensions: embedder.dimensions, preparationMs, indexScaling,
+    targetAblationOnly,
     corpus: 'synthetic-explicit-native-claims-not-human-reviewed', candidateLimit: 64, entityCandidateLimit: 4,
     pairModel: pairModel ? { id: pairModel.model.id, minLogit: pairModel.minLogit, calibrated: false, timeoutMs: 300 } : null,
     routes: allRoutes.map(route => { const rows = cases.filter(c => c.route === route.id), quality = rows.filter(c => c.qualityApplicable)

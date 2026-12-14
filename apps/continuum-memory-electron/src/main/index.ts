@@ -2003,6 +2003,7 @@ function createDesktopGraphMemory() {
         repository, persistence: l1Persistence,
         entityRetrievalTextMode: graphEntityRetrievalTextMode(),
         supplementaryRecall: process.env.CONTINUUM_GRAPH_QUERY_EXPANSION !== 'off',
+        directPersonTarget: process.env.CONTINUUM_GRAPH_L1_TARGET === 'on' ? 'identity-and-attribute' : undefined,
         ...(graphLocalSelectionEnabled()
           ? { candidateSelection: graphLocalSelection.selection() } : {}),
         // Trusted launch-time controls for comparison; ordinary requests cannot switch retrieval policies.

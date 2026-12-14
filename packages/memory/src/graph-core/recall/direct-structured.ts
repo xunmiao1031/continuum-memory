@@ -1,5 +1,6 @@
 import type { GraphScope } from '@continuum-memory/contracts'
 import type { MemoryFactV4 } from '../../v4/domain/types'
+import { graphOwnerEntityId } from '../domain/owner-entity-id'
 
 export const DIRECT_STRUCTURED_POLICY = 'direct-structured-slots-v1'
 
@@ -22,7 +23,10 @@ export function directQuerySlot(query: string): 'preference.drink' | undefined {
 /** Only adds existing, already-authorized exact-field candidates. No inferred value or polarity. */
 export function searchDirectStructured(query: string, facts: readonly MemoryFactV4[], scope: GraphScope, enabled = true) {
   const slot = enabled ? directQuerySlot(query) : undefined
-  const hits = slot ? facts.filter(fact => fact.subjectId === scope.ownerId && fact.predicate === slot)
+  const hits = slot ? facts.filter(fact => fact.predicate === slot && (fact.subjectId === scope.ownerId
+    || (fact.scope.ownerId === scope.ownerId && fact.scope.agentId === scope.agentId
+      && (scope.sessionId === undefined || fact.scope.sessionId === scope.sessionId)
+      && fact.subjectId === graphOwnerEntityId(fact.scope))))
     .map(fact => ({ id: fact.id, score: 1 })).sort((a, b) => a.id.localeCompare(b.id)) : []
   // When this field exists in the eligible corpus, other channels cannot replace the self/slot target.
   // Corpora with only legacy/general predicates retain their existing lexical/vector behavior.

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { graphOwnerEntityId } from '../graph-core/domain/owner-entity-id'
 import type { GraphExtractionRun } from './graph-extraction-result'
 import { graphSourceCandidateValid } from './graph-source-integrity'
 import { createGraphPredicateRegistry, normalizeGraphExtraction,
@@ -35,9 +36,8 @@ export function autoNormalizeUieGraphFact(run: GraphExtractionRun, sourceFactId:
     const self = mention.type === 'person' && mention.text === '我'
       && fact.context.speaker.resolution === 'resolved' && fact.context.speaker.value === 'user'
       && !/[“”"「」『』‘’']/u.test(run.sourceText.slice(fact.evidenceSpan.start, fact.evidenceSpan.end))
-    const key = self ? `${options.scope.ownerId}\0${options.scope.agentId}\0${options.scope.sessionId ?? ''}\0self`
-      : `${options.scope.ownerId}\0${options.scope.agentId}\0${options.scope.sessionId ?? ''}\0${run.sourceId}\0${run.sourceRevision}\0${mention.id}${mention.resolvedText ? '\0' + mention.resolvedText : ''}`
-    let id = self ? `owner-entity:${createHash('sha256').update(key).digest('hex').slice(0, 32)}`
+    const key = `${options.scope.ownerId}\0${options.scope.agentId}\0${options.scope.sessionId ?? ''}\0${run.sourceId}\0${run.sourceRevision}\0${mention.id}${mention.resolvedText ? '\0' + mention.resolvedText : ''}`
+    let id = self ? graphOwnerEntityId(options.scope)
       : resolution?.status === 'resolved' && resolution.entityId
         && (!mention.resolvedText || entities.find(e => e.ref.id === resolution.entityId)?.canonicalName === mention.resolvedText)
         ? resolution.entityId : `source-entity:${createHash('sha256')
