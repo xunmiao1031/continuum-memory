@@ -2,7 +2,15 @@
 
 Continuum Memory 是一个面向 AI Agent 的本地长期记忆项目。它希望把记忆从单次对话和单个模型中分离出来，形成可独立运行、可审计、可跨会话共享的记忆模块，并通过 HTTP、SDK 或 MCP 等适配层接入 Codex 一类 Agent。
 
-仓库当前同时包含 Windows 桌面应用、CLI、HTTP 服务和可复用的 TypeScript 包。现有代码已经实现事实提取、混合检索、时间与冲突状态、证据追踪、加密持久化、V4 影子写入和正式读取回退；知识图谱和大规模增量仓储属于下一步架构方向。
+仓库当前同时包含 Windows 桌面应用、CLI、HTTP 服务和可复用的 TypeScript 包。现有代码已经实现事实提取、混合检索、时间与冲突状态、证据追踪、加密持久化、V4 影子写入和正式读取回退；图召回已有实验实现，大规模增量仓储仍在规划中。
+
+## 图记忆召回与 Agent 工具演示
+
+我在团队已有的记忆存储与审核流程上负责图召回策略。个人分支 [feat/graph-core](https://github.com/xunmiao1031/continuum-memory/tree/feat/graph-core) 提供人物事实筛选、多跳关系检索和只读 MCP 工具演示。
+
+**[查看图召回技术说明与源码](https://github.com/xunmiao1031/continuum-memory/blob/237f7ff6d64278537e5170887760b607a6fe2000/docs/graph-recall.md)** · [逐题评测数据](https://github.com/xunmiao1031/continuum-memory/blob/237f7ff6d64278537e5170887760b607a6fe2000/docs/graph-recall-pairs.md) · [运行离线演示](https://github.com/xunmiao1031/continuum-memory/blob/237f7ff6d64278537e5170887760b607a6fe2000/apps/mcp/README.md)
+
+以“为什么公交停运”为例，一跳检索直接原因，二跳沿已审核的因果边追溯上游事件。若只有事件先后记录，工具会保留目标事件，避免推断缺失的原因。演示使用虚构数据，复现时请切换到上述分支。
 
 ## 项目目标
 
