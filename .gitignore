@@ -14,3 +14,7 @@ apps/server/data/
 evals/memory/private/
 evals/memory/reports/private/
 /tmp/
+
+# Local graph evaluation outputs
+/reviewed-hop-report.json
+/l1-target-ablation.json
